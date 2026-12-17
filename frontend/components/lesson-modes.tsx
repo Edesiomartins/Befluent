@@ -20,6 +20,8 @@ import { SessionSummary } from "@/components/activities/session-summary";
 import { TeachingActivityBody, TeachingAnswerFeedback } from "@/components/teaching-activity";
 import { Button, Loading } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
+import { postWithRetry } from "@/lib/save-progress";
+import { countLanguageUnits } from "@/lib/language-units";
 import { coachFor } from "@/lib/coach";
 import { conversationTopic } from "@/lib/journey";
 import { activityIsAcknowledgement } from "@/lib/teaching-response";
@@ -42,12 +44,18 @@ import type {
 } from "@/types/lesson";
 
 export async function completeLesson(lessonId: string | undefined) {
-  if (!lessonId) return;
-  try {
-    await api(`/api/v1/lessons/${lessonId}/complete`, { method: "POST", body: {} });
-  } catch {
-    /* progresso é best-effort no cliente */
+  if (!lessonId) {
+    return {
+      ok: false as const,
+      message: "Lição sem identificador. Não foi possível salvar.",
+      code: "missing_lesson",
+    };
   }
+  return postWithRetry(`/api/v1/lessons/${lessonId}/complete`, {});
+}
+
+function isAlreadyCompleted(err: unknown) {
+  return err instanceof ApiError && err.code === "lesson_already_completed";
 }
 
 /* ------------------------------------------------------------------ */
@@ -78,10 +86,7 @@ function Guided({ lesson }: { lesson: GuidedLesson }) {
       setDone(true);
       if (!inMission) router.push("/learn");
     } catch (err) {
-      const alreadyDone =
-        err instanceof ApiError &&
-        (err.status === 409 || err.code === "lesson_already_completed");
-      if (alreadyDone) {
+      if (isAlreadyCompleted(err)) {
         setDone(true);
         if (!inMission) router.push("/learn");
         return;
@@ -304,10 +309,7 @@ function Voice({
         try {
           await api(`/api/v1/lessons/${lesson.lesson_id}/complete`, { method: "POST", body: {} });
         } catch (err) {
-          const alreadyDone =
-            err instanceof ApiError &&
-            (err.status === 409 || err.code === "lesson_already_completed");
-          if (!alreadyDone) throw err;
+          if (!isAlreadyCompleted(err)) throw err;
         }
       }
       setClosed(true);
@@ -409,10 +411,7 @@ function Pronunciation({ lesson }: { lesson: PronunciationLesson }) {
       }
       setPracticeClosed(true);
     } catch (err) {
-      const alreadyDone =
-        err instanceof ApiError &&
-        (err.status === 409 || err.code === "lesson_already_completed");
-      if (alreadyDone) {
+      if (isAlreadyCompleted(err)) {
         setPracticeClosed(true);
         return;
       }
@@ -533,7 +532,13 @@ function LegacyVocabulary({ lesson }: { lesson: VocabularyLesson }) {
       });
       setSavedCount((value) => value + 1);
       if (last) {
-        void completeLesson(lesson.lesson_id);
+        if (lesson.lesson_id) {
+          const saved = await completeLesson(lesson.lesson_id);
+          if (!saved.ok) {
+            setError(saved.message);
+            return;
+          }
+        }
         setFinished(true);
         return;
       }
@@ -1191,14 +1196,17 @@ function Vocabulary({
 function Grammar({
   lesson,
   onPracticeReady,
+  onExecutionChange,
 }: {
   lesson: GrammarLesson;
   onPracticeReady?: (ready: boolean) => void;
+  onExecutionChange?: () => void;
 }) {
   const nativeLanguage = useLearnerNativeLanguage();
   const exercises = lesson.exercises ?? [];
   const [index, setIndex] = useState(0);
   const [resolved, setResolved] = useState<boolean[]>(() => exercises.map(() => false));
+  const [saveError, setSaveError] = useState("");
   const completed = useRef(false);
   const total = exercises.length;
   const safeIndex = total === 0 ? 0 : Math.min(index, total - 1);
@@ -1213,8 +1221,12 @@ function Grammar({
   useEffect(() => {
     if (!allResolved || total === 0 || completed.current) return;
     completed.current = true;
-    void completeLesson(lesson.lesson_id);
-  }, [allResolved, total, lesson.lesson_id]);
+    void (async () => {
+      const saved = await completeLesson(lesson.lesson_id);
+      if (!saved.ok) setSaveError(saved.message);
+      onExecutionChange?.();
+    })();
+  }, [allResolved, total, lesson.lesson_id, onExecutionChange]);
 
   function markResolved(at: number) {
     setResolved((current) => {
@@ -1339,6 +1351,25 @@ function Grammar({
               Gramática desta etapa concluída. Agora você pode seguir para compreensão.
             </p>
           )}
+          {saveError && (
+            <p role="alert" className="mt-3 text-sm text-danger">
+              {saveError}{" "}
+              <button
+                type="button"
+                className="underline"
+                onClick={() => {
+                  void (async () => {
+                    const saved = await completeLesson(lesson.lesson_id);
+                    if (saved.ok) setSaveError("");
+                    else setSaveError(saved.message);
+                    onExecutionChange?.();
+                  })();
+                }}
+              >
+                Tentar novamente
+              </button>
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -1349,6 +1380,7 @@ function Questions({
   questions,
   lessonId,
   surface = "reading",
+  onExecutionChange,
 }: {
   questions: Array<{
     prompt: string;
@@ -1359,8 +1391,10 @@ function Questions({
   }>;
   lessonId?: string;
   surface?: string;
+  onExecutionChange?: () => void;
 }) {
   const [resolvedCount, setResolvedCount] = useState(0);
+  const [saveError, setSaveError] = useState("");
   const seen = useState(() => new Set<number>())[0];
 
   return (
@@ -1378,18 +1412,33 @@ function Questions({
               seen.add(index);
               const next = resolvedCount + 1;
               setResolvedCount(next);
-              if (next >= questions.length) {
-                void completeLesson(lessonId);
+              onExecutionChange?.();
+              if (next >= questions.length && lessonId) {
+                void (async () => {
+                  const saved = await completeLesson(lessonId);
+                  if (!saved.ok) setSaveError(saved.message);
+                })();
               }
             }}
           />
         </div>
       ))}
+      {saveError && (
+        <p role="alert" className="text-sm text-danger">
+          {saveError}
+        </p>
+      )}
     </div>
   );
 }
 
-function Listening({ lesson }: { lesson: ListeningLesson }) {
+function Listening({
+  lesson,
+  onExecutionChange,
+}: {
+  lesson: ListeningLesson;
+  onExecutionChange?: () => void;
+}) {
   return (
     <div className="max-w-3xl">
       <AudioPlayer text={lesson.transcript} languageCode={lesson.language_code} />
@@ -1401,13 +1450,20 @@ function Listening({ lesson }: { lesson: ListeningLesson }) {
           questions={lesson.questions}
           lessonId={lesson.lesson_id}
           surface="listening"
+          onExecutionChange={onExecutionChange}
         />
       </div>
     </div>
   );
 }
 
-function Reading({ lesson }: { lesson: ReadingLesson }) {
+function Reading({
+  lesson,
+  onExecutionChange,
+}: {
+  lesson: ReadingLesson;
+  onExecutionChange?: () => void;
+}) {
   const paragraphs = useMemo(() => lesson.text.split(/\n+/).filter(Boolean), [lesson.text]);
   return (
     <div className="mx-auto grid max-w-3xl gap-8">
@@ -1441,6 +1497,7 @@ function Reading({ lesson }: { lesson: ReadingLesson }) {
             questions={lesson.questions}
             lessonId={lesson.lesson_id}
             surface="reading"
+            onExecutionChange={onExecutionChange}
           />
         </div>
       </aside>
@@ -1489,7 +1546,7 @@ function WritingFeedbackPanel({ feedback }: { feedback: WritingFeedback }) {
             {heuristic ? "Análise preliminar" : "Correção"}
           </h2>
           <span className="text-sm text-text-secondary">
-            {feedback.word_count} palavras
+            {feedback.word_count} {feedback.unit_label_pt ?? "palavras"}
             {feedback.within_range ? (
               <span className="ml-1 text-success">· dentro da faixa</span>
             ) : (
@@ -1555,12 +1612,19 @@ function WritingFeedbackPanel({ feedback }: { feedback: WritingFeedback }) {
   );
 }
 
-function Writing({ lesson }: { lesson: WritingLesson }) {
+function Writing({
+  lesson,
+  onExecutionChange,
+}: {
+  lesson: WritingLesson;
+  onExecutionChange?: () => void;
+}) {
   const [text, setText] = useState("");
   const [feedback, setFeedback] = useState<WritingFeedback | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
-  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+  const counted = countLanguageUnits(text, lesson.language_code);
+  const words = counted.count;
   const inRange = words >= lesson.min_words && words <= lesson.max_words;
 
   async function submit() {
@@ -1581,7 +1645,11 @@ function Writing({ lesson }: { lesson: WritingLesson }) {
         },
       });
       setFeedback(result);
-      void completeLesson(lesson.lesson_id);
+      if (lesson.lesson_id) {
+        const saved = await completeLesson(lesson.lesson_id);
+        if (!saved.ok) setError(saved.message);
+      }
+      onExecutionChange?.();
     } catch (caught) {
       setError(
         caught instanceof ApiError
@@ -1599,7 +1667,7 @@ function Writing({ lesson }: { lesson: WritingLesson }) {
         <h2 className="section-title">Proposta</h2>
         <p className="mt-2 leading-7 text-text-secondary">{lesson.prompt}</p>
         <p className="mt-2 text-xs text-text-secondary">
-          Entre {lesson.min_words} e {lesson.max_words} palavras.
+          Entre {lesson.min_words} e {lesson.max_words} {counted.unitLabel}.
         </p>
       </div>
       {lesson.rubric_hints.length > 0 && (
@@ -1629,7 +1697,7 @@ function Writing({ lesson }: { lesson: WritingLesson }) {
       />
       <div className="mt-3 flex items-center justify-between">
         <span className={`text-xs ${inRange ? "text-success" : "text-text-secondary"}`}>
-          {words} palavras
+          {words} {counted.unitLabel}
         </span>
         <Button
           disabled={!text.trim()}
@@ -1730,6 +1798,7 @@ export function LessonContent({
   mode,
   lesson,
   onPracticeReady,
+  onExecutionChange,
   enableVocabularyCycle = true,
   missionScenario,
   coachLanguageCode,
@@ -1738,6 +1807,8 @@ export function LessonContent({
   lesson: LessonEnvelope;
   /** Gramática só fica pronta depois de todas as atividades da etapa. */
   onPracticeReady?: (ready: boolean) => void;
+  /** Recalcula no servidor se o bloco já pode ser concluído. */
+  onExecutionChange?: () => void;
   /** O cronograma já recebe a sessão lexical no payload do bloco. */
   enableVocabularyCycle?: boolean;
   /** Cenário da missão, só quando a conversa nasce da Journey. */
@@ -1777,14 +1848,30 @@ export function LessonContent({
         <Grammar
           lesson={lesson as GrammarLesson}
           onPracticeReady={onPracticeReady}
+          onExecutionChange={onExecutionChange}
         />
       );
     case "listening":
-      return <Listening lesson={lesson as ListeningLesson} />;
+      return (
+        <Listening
+          lesson={lesson as ListeningLesson}
+          onExecutionChange={onExecutionChange}
+        />
+      );
     case "reading":
-      return <Reading lesson={lesson as ReadingLesson} />;
+      return (
+        <Reading
+          lesson={lesson as ReadingLesson}
+          onExecutionChange={onExecutionChange}
+        />
+      );
     case "writing":
-      return <Writing lesson={lesson as WritingLesson} />;
+      return (
+        <Writing
+          lesson={lesson as WritingLesson}
+          onExecutionChange={onExecutionChange}
+        />
+      );
     case "review":
       return <Review lesson={lesson as ReviewLesson} />;
     default:

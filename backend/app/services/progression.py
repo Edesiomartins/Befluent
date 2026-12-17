@@ -468,7 +468,23 @@ def complete_block(
     day: CurriculumDay,
     score: float | None = None,
 ) -> dict:
-    """Marca o bloco, alimenta o SRS e fecha o dia quando tudo estiver concluído."""
+    """Marca o bloco, alimenta o SRS e fecha o dia quando tudo estiver concluído.
+
+    `score`, quando informado, já foi calculado no servidor a partir das
+    tentativas. Uma conclusão repetida devolve o estado persistido e não
+    matricula de novo o léxico nem altera a pontuação.
+    """
+    if block.status == BlockStatus.COMPLETED:
+        blocks = list(
+            db.scalars(select(CurriculumBlock).where(CurriculumBlock.day_id == day.id))
+        )
+        day_completed = bool(blocks) and all(item.status == BlockStatus.COMPLETED for item in blocks)
+        return {
+            "day_completed": day_completed,
+            "review_items_added": 0,
+            "idempotent": True,
+        }
+
     if block.lesson_ref and block.status != BlockStatus.COMPLETED:
         current_lesson = db.get(Lesson, block.lesson_ref)
         if current_lesson is not None:
@@ -507,7 +523,7 @@ def complete_block(
         day.status = DayStatus.IN_PROGRESS
 
     db.flush()
-    return {"day_completed": day_completed, "review_items_added": enrolled}
+    return {"day_completed": day_completed, "review_items_added": enrolled, "idempotent": False}
 
 
 # ---------------------------------------------------------------- checkpoints
@@ -623,23 +639,35 @@ def _accuracy(test: PlacementTest) -> float:
     return float(result.get("total_score") or 0) / float(maximum)
 
 
-def evaluate_promotion(db: Session, curriculum: Curriculum) -> dict:
-    """Promove o restante do cronograma após dois checkpoints consistentes.
+def _promotion_rules() -> tuple[int, float]:
+    """Limiares configuráveis. O padrão continua: 2 checkpoints, 80% cada."""
+    from app.core.config import get_settings
 
-    Regra: os dois últimos checkpoints concluídos precisam ter sido feitos na
-    mesma faixa CEFR e com acerto médio ≥ 80%. Só as semanas ainda pendentes
-    sobem um subnível — semanas já cumpridas ficam como foram estudadas, e
-    blocos já concluídos nunca são reescritos.
+    settings = get_settings()
+    streak = max(int(settings.promotion_checkpoint_streak), 1)
+    minimum = float(settings.promotion_min_accuracy)
+    return streak, minimum
+
+
+def evaluate_promotion(db: Session, curriculum: Curriculum) -> dict:
+    """Promove o restante do cronograma após checkpoints consecutivos.
+
+    Regra padrão: os dois últimos checkpoints concluídos precisam ter sido
+    feitos na mesma faixa CEFR e com pelo menos 80% em cada um, individualmente.
+    Não é a média dos dois. Só as semanas ainda pendentes sobem um subnível —
+    semanas já cumpridas ficam como foram estudadas, e blocos já concluídos
+    nunca são reescritos.
     """
+    streak, minimum = _promotion_rules()
     history = completed_checkpoints(db, curriculum)
-    if len(history) < PROMOTION_STREAK:
+    if len(history) < streak:
         return {"promoted": False, "reason": "insufficient_checkpoints"}
 
-    recent = history[-PROMOTION_STREAK:]
+    recent = history[-streak:]
     bands = {(test.result_json or {}).get("cefr_focus") for test in recent}
     if len(bands) != 1:
         return {"promoted": False, "reason": "different_bands"}
-    if any(_accuracy(test) < PROMOTION_SCORE for test in recent):
+    if any(_accuracy(test) < minimum for test in recent):
         return {"promoted": False, "reason": "below_threshold"}
 
     band = bands.pop()

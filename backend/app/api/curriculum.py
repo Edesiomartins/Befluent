@@ -40,6 +40,7 @@ from app.models import (
     UserLanguage,
 )
 from app.services.curriculum_generator import generate_curriculum
+from app.services.activity_completion import assess_block_completion
 from app.services.curriculum_teaching import (
     day_learning_objective_payload,
     ensure_block_teaching,
@@ -646,6 +647,7 @@ def start_block(
         "block": _block_payload(block, siblings=siblings),
         "lesson": payload,
         "teaching": teaching,
+        "completion": assess_block_completion(db, block),
     }
 
 
@@ -709,6 +711,31 @@ def block_teaching_retry(
     return payload
 
 
+def _reload_block(db: Session, block: CurriculumBlock) -> CurriculumBlock:
+    """Recarrega o bloco. Em PostgreSQL trava a linha até o fim da transação."""
+    dialect = db.get_bind().dialect.name
+    if dialect == "sqlite":
+        db.refresh(block)
+        return block
+    locked = db.scalar(
+        select(CurriculumBlock)
+        .where(CurriculumBlock.id == block.id)
+        .with_for_update()
+    )
+    return locked or block
+
+
+@router.get("/block/{block_id}/completion")
+def block_completion(
+    block_id: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(current_user),
+):
+    """Diz se o bloco pode ser concluído, com base nas tentativas salvas."""
+    block, _day, _curriculum = _owned_block(db, block_id, user)
+    return assess_block_completion(db, block)
+
+
 @router.post("/block/{block_id}/complete")
 def finish_block(
     block_id: str,
@@ -716,11 +743,33 @@ def finish_block(
     db: Session = Depends(get_db),
     user: User = Depends(current_user),
 ):
-    """Marca o bloco; concluir o último bloco fecha o dia e libera a próxima jornada."""
+    """Marca o bloco; concluir o último bloco fecha o dia e libera a próxima jornada.
+
+    A pontuação enviada pelo cliente é ignorada. O servidor só grava acerto
+    independente calculado sobre as atividades objetivas já respondidas.
+    """
     block, day, curriculum = _owned_block(db, block_id, user)
-    result = complete_block(db, block=block, day=day, score=data.score if data else None)
+    block = _reload_block(db, block)
+    _ = data.score if data else None
+    already_completed = block.status == BlockStatus.COMPLETED
+    if not already_completed:
+        ensure_block_unlocked(db, block, day)
+    assessment = assess_block_completion(db, block)
+    if not already_completed and not assessment["can_complete"]:
+        raise APIError(
+            409,
+            assessment["completion_reason"],
+            assessment["message"],
+        )
+    result = complete_block(
+        db,
+        block=block,
+        day=day,
+        score=None if already_completed else assessment.get("server_score"),
+    )
     db.commit()
     next_day = _next_day_ref(db, curriculum, day)
+    completion = assess_block_completion(db, block)
     return {
         "block": _block_payload(block),
         "day": {
@@ -731,8 +780,10 @@ def finish_block(
         "day_completed": result["day_completed"],
         # Quantas palavras deste bloco entraram na fila de revisão espaçada.
         "review_items_added": result.get("review_items_added", 0),
+        "idempotent": result.get("idempotent", False),
         "progress": _progress_summary(db, curriculum),
         "next_day": next_day,
+        "completion": completion,
     }
 
 

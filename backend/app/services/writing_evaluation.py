@@ -21,6 +21,7 @@ import math
 from app.core.config import get_settings
 from app.core.levels import LEVEL_INDEX, level_at
 from app.services.ai import OpenRouterUnavailableError, openrouter_chat_with_fallback
+from app.services.language_units import count_language_units
 
 MAX_WRITING_CHARS = 4000
 
@@ -242,7 +243,8 @@ def evaluate_lesson_writing(
     marcado como preliminar em vez de fingir uma correção linguística.
     """
     cleaned = text.strip()
-    words = len(_tokenize(cleaned))
+    counted = count_language_units(cleaned, language_code)
+    words = int(counted["count"])
     base = evaluate_writing(
         cleaned,
         language_code,
@@ -255,6 +257,8 @@ def evaluate_lesson_writing(
         return {
             **base,
             "word_count": words,
+            "unit": counted["unit"],
+            "unit_label_pt": counted["unit_label_pt"],
             "min_words": min_words,
             "max_words": max_words,
             "within_range": False,
@@ -276,6 +280,8 @@ def evaluate_lesson_writing(
         **base,
         "criteria": criteria,
         "word_count": words,
+        "unit": counted["unit"],
+        "unit_label_pt": counted["unit_label_pt"],
         "min_words": min_words,
         "max_words": max_words,
         "within_range": min_words <= words <= max_words,

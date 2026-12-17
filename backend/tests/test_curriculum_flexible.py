@@ -23,6 +23,7 @@ from app.models import (
     UserObjectiveProgress,
 )
 from app.services.curriculum_generator import generate_curriculum
+from fixtures.block_execution import execute_block
 from app.services.objective_seed import ensure_en_a1_can_001
 from app.services.progression import ensure_block_unlocked
 
@@ -88,12 +89,10 @@ def test_completing_day1_unlocks_day2_immediately(client, auth, db_session):
     assert day2.scheduled_date > day1.scheduled_date
 
     for block in _blocks(db_session, day1)[:-1]:
-        assert client.post(
-            f"/api/v1/curriculum/block/{block.id}/complete", headers=auth
-        ).status_code == 200
+        assert execute_block(client, auth, block.id).status_code == 200
 
     last = _blocks(db_session, day1)[-1]
-    done = client.post(f"/api/v1/curriculum/block/{last.id}/complete", headers=auth)
+    done = execute_block(client, auth, last.id)
     assert done.status_code == 200
     body = done.json()
     assert body["day_completed"] is True
@@ -199,9 +198,8 @@ def test_empty_review_does_not_invent_and_allows_complete(client, auth, db_sessi
     review = next(b for b in blocks if b.skill == "review")
     for block in blocks:
         if block.position < review.position:
-            assert client.post(
-                f"/api/v1/curriculum/block/{block.id}/complete", headers=auth
-            ).status_code == 200
+            block.status = BlockStatus.COMPLETED
+    db_session.commit()
 
     started = client.post(f"/api/v1/curriculum/block/{review.id}/start", headers=auth)
     assert started.status_code == 200

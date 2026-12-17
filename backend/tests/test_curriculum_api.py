@@ -20,6 +20,7 @@ from app.models import (
 )
 from app.services.curriculum_generator import generate_curriculum
 from app.services.progression import overdue_days
+from fixtures.block_execution import execute_block, satisfy_assigned_activities
 
 START = date(2026, 8, 3)
 
@@ -80,9 +81,11 @@ def complete_prior_blocks(client, auth, day_blocks, target):
     for block in day_blocks:
         if block.position >= target.position:
             break
-        assert client.post(
+        started = client.post(
             f"/api/v1/curriculum/block/{block.id}/start", headers=auth
-        ).status_code == 200
+        )
+        assert started.status_code == 200
+        satisfy_assigned_activities(client, auth, started.json()["lesson"])
         assert client.post(
             f"/api/v1/curriculum/block/{block.id}/complete",
             json={},
@@ -369,10 +372,26 @@ class TestExecucaoDeBloco:
         assert body["lesson"]["items"] == []
         assert body["lesson"]["empty_notice"]
 
-    def test_complete_marca_bloco_e_registra_score(self, client, auth, db_session):
+    def test_complete_sem_abrir_o_bloco_e_recusado(self, client, auth, db_session):
         profile = setup_profile(db_session)
         curriculum = make_curriculum(db_session, profile)
         block = blocks_of(db_session, first_day(db_session, curriculum))[0]
+
+        response = client.post(
+            f"/api/v1/curriculum/block/{block.id}/complete",
+            json={"score": 0.9},
+            headers=auth,
+        )
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "not_started"
+
+    def test_complete_ignora_pontuacao_enviada_pelo_cliente(self, client, auth, db_session):
+        profile = setup_profile(db_session)
+        curriculum = make_curriculum(db_session, profile)
+        block = blocks_of(db_session, first_day(db_session, curriculum))[0]
+        assert client.post(
+            f"/api/v1/curriculum/block/{block.id}/start", headers=auth
+        ).status_code == 200
 
         body = client.post(
             f"/api/v1/curriculum/block/{block.id}/complete",
@@ -380,8 +399,9 @@ class TestExecucaoDeBloco:
             headers=auth,
         ).json()
         assert body["block"]["status"] == BlockStatus.COMPLETED
-        assert body["block"]["score"] == 0.9
+        assert body["block"]["score"] is None
         assert body["day_completed"] is False
+        assert body["completion"]["mastery_status"] == "not_started"
 
     def test_dia_fecha_quando_todos_os_blocos_caem(self, client, auth, db_session):
         profile = setup_profile(db_session)
@@ -390,14 +410,10 @@ class TestExecucaoDeBloco:
         blocks = blocks_of(db_session, day)
 
         for block in blocks[:-1]:
-            body = client.post(
-                f"/api/v1/curriculum/block/{block.id}/complete", headers=auth
-            ).json()
+            body = execute_block(client, auth, block.id).json()
             assert body["day_completed"] is False
 
-        body = client.post(
-            f"/api/v1/curriculum/block/{blocks[-1].id}/complete", headers=auth
-        ).json()
+        body = execute_block(client, auth, blocks[-1].id).json()
         assert body["day_completed"] is True
         assert body["day"]["status"] == DayStatus.COMPLETED
         assert body["day"]["completed_at"]
@@ -408,7 +424,9 @@ class TestExecucaoDeBloco:
         curriculum = make_curriculum(db_session, profile)
         block = blocks_of(db_session, first_day(db_session, curriculum))[0]
 
-        client.post(f"/api/v1/curriculum/block/{block.id}/start", headers=auth)
+        started = client.post(f"/api/v1/curriculum/block/{block.id}/start", headers=auth)
+        assert started.status_code == 200
+        satisfy_assigned_activities(client, auth, started.json()["lesson"])
         client.post(f"/api/v1/curriculum/block/{block.id}/complete", headers=auth)
 
         db_session.expire_all()
@@ -504,7 +522,8 @@ class TestReagendamento:
             .order_by(CurriculumDay.day_number, CurriculumBlock.position)
         )
         assert block is not None
-        client.post(f"/api/v1/curriculum/block/{block.id}/complete", headers=auth)
+        block.status = BlockStatus.COMPLETED
+        db_session.commit()
 
         client.post(
             f"/api/v1/curriculum/{curriculum.id}/reschedule",

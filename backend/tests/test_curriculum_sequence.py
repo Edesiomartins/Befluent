@@ -9,6 +9,8 @@ from datetime import date
 
 from sqlalchemy import select
 
+from fixtures.block_execution import satisfy_assigned_activities
+
 from app.core.curriculum import BlockSkill, LessonPhase, block_phase
 from app.core.levels import CEFRLevel, LevelSource
 from app.models import (
@@ -124,10 +126,11 @@ def test_day_payload_marks_locked_blocks(client, auth, db_session):
     assert blocks[1]["locked"] is True
 
     first_id = blocks[0]["id"]
-    assert (
-        client.post(f"/api/v1/curriculum/block/{first_id}/start", headers=auth, json={}).status_code
-        == 200
+    started_first = client.post(
+        f"/api/v1/curriculum/block/{first_id}/start", headers=auth, json={}
     )
+    assert started_first.status_code == 200
+    satisfy_assigned_activities(client, auth, started_first.json()["lesson"])
     assert (
         client.post(
             f"/api/v1/curriculum/block/{first_id}/complete", headers=auth, json={}
@@ -153,6 +156,7 @@ def _run_until(client, auth, blocks, target_skill):
         lessons[block.skill] = payload
         if block.skill == target_skill:
             return lessons, block
+        satisfy_assigned_activities(client, auth, payload)
         client.post(f"/api/v1/curriculum/block/{block.id}/complete", headers=auth, json={})
     return lessons, None
 

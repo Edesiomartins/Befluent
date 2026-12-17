@@ -139,6 +139,8 @@ export type WritingFeedback = {
   target_level?: string;
   estimated_level?: string;
   word_count: number;
+  unit?: "words" | "characters";
+  unit_label_pt?: string;
   min_words: number;
   max_words: number;
   within_range: boolean;

@@ -354,7 +354,9 @@ def test_conclusao_de_licao_nao_duplica_evento(client, auth, db_session):
     assert generated.status_code == 200
     lesson_id = generated.json()["lesson_id"]
     assert client.post(f"/api/v1/lessons/{lesson_id}/complete", headers=auth).status_code == 200
-    assert client.post(f"/api/v1/lessons/{lesson_id}/complete", headers=auth).status_code == 409
+    repeated = client.post(f"/api/v1/lessons/{lesson_id}/complete", headers=auth)
+    assert repeated.status_code == 200
+    assert repeated.json()["idempotent"] is True
     assert (
         db_session.scalar(
             select(func.count(LearningProgressEvent.id)).where(

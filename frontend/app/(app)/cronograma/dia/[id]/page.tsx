@@ -8,6 +8,7 @@ import { ActivityShell, focusCurrentActivity } from "@/components/activities/act
 import { LessonContent } from "@/components/lesson-modes";
 import { Button, ErrorState, Loading, Note } from "@/components/ui";
 import { api, ApiError } from "@/lib/api";
+import { postWithRetry } from "@/lib/save-progress";
 import { coachFor } from "@/lib/coach";
 import { deriveDailyMission, journeyPhaseLabel } from "@/lib/journey";
 import { levelShortCode } from "@/lib/levels";
@@ -19,6 +20,7 @@ import { useLearnerNativeLanguage } from "@/components/native-language-context";
 import { useCurriculumDay } from "@/hooks/use-curriculum";
 import type { LessonEnvelope } from "@/types/lesson";
 import type {
+  ActivityCompletion,
   BlockLesson,
   CompleteBlockResponse,
   CurriculumBlock,
@@ -448,9 +450,11 @@ function BlockRunner({
   const [rawError, setRawError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [finishing, setFinishing] = useState(false);
+  const [savePhase, setSavePhase] = useState("");
   const grammarGate = (block.mode ?? block.skill) === "grammar";
   const vocabularyBlock = (block.mode ?? block.skill) === "vocabulary";
   const [practiceReady, setPracticeReady] = useState(!grammarGate);
+  const [completion, setCompletion] = useState<ActivityCompletion | null>(null);
 
   const start = useCallback(async () => {
     setLoading(true);
@@ -463,6 +467,7 @@ function BlockRunner({
       );
       setLesson(payload.lesson);
       setTeaching(payload.teaching ?? null);
+      setCompletion(payload.completion ?? null);
     } catch (caught) {
       setError(
         caught instanceof ApiError
@@ -479,24 +484,35 @@ function BlockRunner({
     void start();
   }, [start]);
 
-  async function finish() {
-    setFinishing(true);
-    setError("");
+  const refreshCompletion = useCallback(async () => {
     try {
-      await api<CompleteBlockResponse>(`/api/v1/curriculum/block/${block.id}/complete`, {
-        method: "POST",
-        body: {},
-      });
-      onCompleted();
+      const next = await api<ActivityCompletion>(
+        `/api/v1/curriculum/block/${block.id}/completion`,
+      );
+      setCompletion(next);
     } catch (caught) {
       setError(
         caught instanceof ApiError
           ? caught.message
-          : "Não foi possível concluir este bloco.",
+          : "Não foi possível atualizar o progresso da etapa.",
       );
-    } finally {
-      setFinishing(false);
     }
+  }, [block.id]);
+
+  async function finish() {
+    setFinishing(true);
+    setError("");
+    const saved = await postWithRetry<CompleteBlockResponse>(
+      `/api/v1/curriculum/block/${block.id}/complete`,
+      {},
+      { onPhase: setSavePhase },
+    );
+    setFinishing(false);
+    if (!saved.ok) {
+      setError(saved.message);
+      return;
+    }
+    onCompleted();
   }
 
   if (loading) return <Loading label={`Preparando ${block.skill_label}`} />;
@@ -557,6 +573,7 @@ function BlockRunner({
           mode={block.mode ?? block.skill}
           lesson={lesson as LessonEnvelope}
           onPracticeReady={grammarGate ? setPracticeReady : undefined}
+          onExecutionChange={completion ? () => void refreshCompletion() : undefined}
           enableVocabularyCycle={!vocabularyBlock}
           missionScenario={
             block.skill === "conversation" || block.mode === "conversation" || block.mode === "voice"
@@ -578,18 +595,36 @@ function BlockRunner({
       )}
 
       <div className="mt-8 flex flex-col items-end gap-2 border-t border-border pt-6">
-        {grammarGate && !practiceReady && (
+        {completion && !completion.can_complete && (
+          <p className="text-sm text-text-secondary">{completion.message}</p>
+        )}
+        {!completion && grammarGate && !practiceReady && (
           <p className="text-sm text-text-secondary">
             Termine todas as atividades de gramática antes de abrir o card de compreensão.
           </p>
         )}
+        {savePhase === "saving" && (
+          <p className="text-sm text-text-secondary">Salvando progresso.</p>
+        )}
+        {savePhase === "retrying" && (
+          <p className="text-sm text-text-secondary">Tentando novamente.</p>
+        )}
+        {savePhase === "offline" && (
+          <p className="text-sm text-text-secondary">Aguardando conexão.</p>
+        )}
         <Button
           loading={finishing}
-          disabled={finishing || !practiceReady}
+          disabled={
+            finishing ||
+            (completion ? !completion.can_complete : grammarGate && !practiceReady)
+          }
           onClick={() => void finish()}
         >
           Concluir e avançar
         </Button>
+        <p className="text-xs text-text-secondary">
+          Conclui este bloco e avança na missão. Não marca domínio da habilidade.
+        </p>
       </div>
     </div>
   );

@@ -252,11 +252,27 @@ export type BlockLesson = {
   [key: string]: unknown;
 };
 
+export type ActivityCompletion = {
+  required_activities: number;
+  completed_activities: number;
+  pending_activities: number;
+  can_complete: boolean;
+  completion_reason: string;
+  blocking_activities: Array<{ activity_key: string; label: string }>;
+  completion_percentage: number;
+  mastery_status: string;
+  execution_status: string;
+  assessment_status: string;
+  server_score: number | null;
+  message: string;
+};
+
 export type StartBlockResponse = {
   block: CurriculumBlock;
   lesson: BlockLesson;
   /** Flow TE quando o bloco pertence ao piloto Can-Do. */
   teaching?: import("@/types/teaching").SliceSession | null;
+  completion?: ActivityCompletion;
 };
 
 export type CompleteBlockResponse = {

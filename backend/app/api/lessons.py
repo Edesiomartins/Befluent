@@ -814,14 +814,30 @@ def complete_lesson(
     user: User = Depends(current_user),
 ):
     lesson, owner = _owned_lesson(db, user, lesson_id)
+    from app.services.activity_completion import assess_lesson_completion
+
     if lesson.status == "completed":
-        raise APIError(409, "lesson_already_completed", "Esta lição já foi concluída.")
+        progress = aggregate_progress(db, user.id, user_language_id=owner.id)
+        return {
+            "lesson_id": lesson.id,
+            "status": lesson.status,
+            "idempotent": True,
+            "progress": progress,
+            "completion": assess_lesson_completion(db, lesson),
+        }
 
     from app.services.language_policy import ensure_stored_content_language
     ensure_stored_content_language(
-        lesson.content_json, user.native_language, target_language=db.get(Language, owner.language_id).code,
-        stored_title=lesson.title, lesson_status=lesson.status,
+        lesson.content_json,
+        user.native_language,
+        target_language=db.get(Language, owner.language_id).code,
+        stored_title=lesson.title,
+        lesson_status=lesson.status,
     )
+
+    completion = assess_lesson_completion(db, lesson)
+    if not completion["can_complete"]:
+        raise APIError(409, completion["completion_reason"], completion["message"])
 
     summary = data.summary if data else None
     if lesson.study_session_id:
@@ -842,7 +858,14 @@ def complete_lesson(
     db.commit()
 
     progress = aggregate_progress(db, user.id, user_language_id=owner.id)
-    return {"lesson_id": lesson.id, "status": lesson.status, "progress": progress}
+    completion["execution_status"] = "completed"
+    return {
+        "lesson_id": lesson.id,
+        "status": lesson.status,
+        "idempotent": False,
+        "progress": progress,
+        "completion": completion,
+    }
 
 
 @router.post("/{lesson_id}/abandon")

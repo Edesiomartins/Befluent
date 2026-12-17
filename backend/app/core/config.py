@@ -77,6 +77,10 @@ class Settings(BaseSettings):
     content_similarity_block_threshold: float = 0.55
     content_short_excerpt_max_chars: int = 240
     language_entitlements_enabled: bool = False
+    #: Promoção do cronograma: dois checkpoints consecutivos, cada um com
+    #: acerto individual mínimo. Não é média entre os dois.
+    promotion_checkpoint_streak: int = 2
+    promotion_min_accuracy: float = 0.80
 
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 

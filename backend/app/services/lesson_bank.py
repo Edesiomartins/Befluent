@@ -1348,6 +1348,16 @@ def writing_task(language_code: str, band: str) -> dict[str, object]:
     hints = list(task["rubric_hints"])  # type: ignore[arg-type]
     hints.extend(WRITING_SCRIPT_HINTS.get(language_code, []))
     task["rubric_hints"] = hints
+    if language_code in {"ja", "zh-CN"}:
+        # Cada caractere dessas escritas carrega mais do que uma palavra
+        # inglesa. A meta deixa de ser a mesma contagem de "palavras".
+        task["min_words"] = int(task["min_words"]) * 2
+        task["max_words"] = int(task["max_words"]) * 2
+        task["unit"] = "characters"
+        task["unit_label_pt"] = "caracteres"
+    else:
+        task["unit"] = "words"
+        task["unit_label_pt"] = "palavras"
     return task
 
 

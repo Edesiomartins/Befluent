@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from app.core.curriculum import BlockSkill, BlockStatus, DayStatus
+from fixtures.block_execution import satisfy_assigned_activities
 from app.core.levels import CEFRLevel, LevelSource
 from app.models import (
     CurriculumBlock,
@@ -162,12 +163,11 @@ def test_multi_day_progression_after_history(client, auth, db_session):
 
     for day in days[:2]:
         for block in _blocks(db_session, day):
-            assert (
-                client.post(
-                    f"/api/v1/curriculum/block/{block.id}/start", headers=auth
-                ).status_code
-                == 200
+            started = client.post(
+                f"/api/v1/curriculum/block/{block.id}/start", headers=auth
             )
+            assert started.status_code == 200
+            satisfy_assigned_activities(client, auth, started.json()["lesson"])
             assert (
                 client.post(
                     f"/api/v1/curriculum/block/{block.id}/complete",
@@ -266,9 +266,11 @@ def test_teaching_attempt_evidence_error_remediation_retry_transfer(
     for block in blocks:
         if block.position >= target.position:
             break
-        assert client.post(
+        started = client.post(
             f"/api/v1/curriculum/block/{block.id}/start", headers=auth
-        ).status_code == 200
+        )
+        assert started.status_code == 200
+        satisfy_assigned_activities(client, auth, started.json()["lesson"])
         assert client.post(
             f"/api/v1/curriculum/block/{block.id}/complete", headers=auth, json={}
         ).status_code == 200
@@ -354,9 +356,11 @@ def test_completion_alone_does_not_master(client, auth, db_session):
         b.objective_id for b in _blocks(db_session, day) if b.objective_id
     )
     for block in _blocks(db_session, day):
-        assert client.post(
+        started = client.post(
             f"/api/v1/curriculum/block/{block.id}/start", headers=auth
-        ).status_code == 200
+        )
+        assert started.status_code == 200
+        satisfy_assigned_activities(client, auth, started.json()["lesson"])
         assert client.post(
             f"/api/v1/curriculum/block/{block.id}/complete", headers=auth, json={}
         ).status_code == 200
