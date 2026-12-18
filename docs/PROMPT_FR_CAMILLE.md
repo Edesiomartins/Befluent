@@ -1,0 +1,10 @@
+# Prompt para o Grok Build — BeFluent · Francês A1
+
+Trabalhe na branch feature/fr-camille-pilot. Leia AGENTS.md. Inspecione frontend/public/fr-camille.html, o acesso no Estúdio e frontend/e2e/fr-camille.spec.ts. Preserve a versão 2.0, os dados, as credenciais e os provedores. Não publique em produção.
+
+1. Execute o piloto no Next.js e teste o acesso pelo Estúdio com francês ativo. Valide celular, desktop, teclado, refresh, falta de áudio e permissão negada. Execute npm run test:e2e -- fr-camille.spec.ts no frontend. Corrija problemas antes de expandir.
+2. Migre o piloto estático para componentes React na área autenticada, com uma interação por tela. Use a identidade visual do app e mantenha explicações em português. Preserve o café, a tutora Camille e o objetivo de apresentar-se, dizer a origem e perguntar o nome. Acrescente associação áudio–expressão, diálogo em vozes distintas quando disponíveis e transferência para uma nova situação. Aceite formulações francesas válidas e ofereça nova tentativa contextualizada.
+3. Integre o áudio e a conversa aos serviços já configurados. Mantenha o modo guiado quando a IA estiver indisponível. Ofereça transcrição, velocidade lenta e opção escrita. Não pontue pronúncia por transcrição. Não armazene gravações sem autorização.
+4. Use as sessões existentes para retomada por usuário e idioma. Persista ordem sorteada, etapa e tentativas sem alterar o nivelamento. Corrija a previsibilidade das alternativas também nos fluxos curriculares de francês, preservando identificadores, justificativas e ordem após refresh. Teste distribuição em múltiplas sessões, sem impor sequência fixa. Mantenha os dados de avaliação no servidor.
+5. Mostre no resumo o que foi realizado com ajuda, sem ajuda e por escrito. Ofereça revisão posterior pelo mecanismo existente. Não atribua domínio pelo simples término.
+6. Rode testes de regressão, lint, typecheck e build. Entregue capturas em celular e desktop, resultados reais, limitações e instruções para testar. Aguarde avaliação do piloto antes de expandir para outros idiomas ou fazer deploy.
