@@ -520,6 +520,10 @@ def _generate_unlocked(data, db, user, context):
             else None,
         )
 
+    from app.services.option_shuffle import persist_french_option_order
+
+    payload = persist_french_option_order(payload, data.language_code)
+
     if data.persist:
         try:
             ul = user_language(db, user.id, data.language_code)

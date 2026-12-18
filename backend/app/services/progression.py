@@ -398,6 +398,9 @@ def build_block_lesson(db: Session, *, user: User, block: CurriculumBlock, day: 
         )
 
     payload = {**payload, "curriculum_block_id": block.id, "topic": block.topic}
+    from app.services.option_shuffle import persist_french_option_order
+
+    payload = persist_french_option_order(payload, language_code)
 
     # Uma sessão por bloco: a duração vem do relógio (início → conclusão), o
     # mesmo critério das lições avulsas. `estimated_minutes` é previsão, não
