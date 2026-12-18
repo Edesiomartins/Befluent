@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Café des Arts · BeFluent</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f5ef;color:#173d3c;font:17px/1.55 system-ui}main{max-width:760px;margin:auto;padding:20px}header,nav,.row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px}
+a{color:inherit}progress{width:100%;accent-color:#bc5738;height:9px;margin:18px 0}
+article{background:white;border-radius:24px;overflow:hidden;box-shadow:0 15px 60px #234b4310}
+aside{background:#123e3f;color:#fff5db;padding:24px;display:flex;align-items:center;justify-content:space-between}svg{width:35%;max-width:190px}
+small{font:bold 12px system-ui;letter-spacing:.12em}h1{font:normal clamp(25px,5vw,42px) Georgia;margin:6px 0}h2{font:normal 28px Georgia;margin:0 0 18px}section{padding:clamp(18px,4vw,34px)}button,input{font:inherit;padding:11px 16px;border:1px solid #aabfba;background:white;color:inherit;border-radius:14px;max-width:100%}button{cursor:pointer;margin:4px 3px}button:hover{background:#eff6ef}button:disabled{opacity:.5;cursor:default}button.primary{background:#12615b;color:white;border:none}blockquote,#note:not(:empty){margin:14px 0;padding:16px;background:#f5f3ec;border-left:4px solid #bc5738;border-radius:6px}summary{cursor:pointer;margin:10px 0}footer{font-size:14px;margin:18px 0}audio{max-width:100%}input{width:100%}nav{margin-top:20px}
+</style>
+<main><header><strong>BeFluent</strong><a href="/learn">Voltar ao estúdio</a></header>
+<progress max="10" value="1" aria-label="Etapa"></progress>
+<article><aside><div><small>FRANCÊS · A1</small><h1 lang="fr">Café des Arts</h1>Paris · Com Camille</div>
+<svg viewBox="0 0 160 110" aria-hidden="true"><path fill="#fae2b0" d="M16 18H144V98H16Z"/><path fill="#38716b" d="M25 37H85V84H25ZM95 37H135V98H95Z"/><path fill="#d96d4c" d="M15 8H145L158 36H2Z"/><path stroke="#fff0ce" stroke-width="13" d="M34 8L26 36M64 8L61 36M96 8L99 36M126 8L134 36"/><path fill="#fff0ce" d="M40 55H65Q65 79 52 79T40 55"/><circle cx="66" cy="63" r="6" fill="none" stroke="#fff0ce" stroke-width="3"/><path stroke="#fff0ce" d="M50 52Q44 48 51 43M57 52Q51 48 58 43M109 44V90"/></svg></aside>
+<section><small id="step"></small><h2 tabindex="-1"></h2><div id="body"></div><div id="sound" role="status"></div><div id="note" role="status"></div><nav></nav></section></article>
+<footer>Prática livre · Não altera o nível nem o cronograma. As respostas e gravações ficam somente nesta página e são descartadas ao sair.</footer></main>
+<script>
+const $=s=>document.querySelector(s), box=$('#body'),note=$('#note'),nav=$('nav')
+let stage=0,active=false,stream,rec,url,turn=0
+const scores=[],helps=new Set()
+function button(label,action,parent=box,primary=false){
+ const el=document.createElement('button');el.textContent=label;el.onclick=action
+ if(primary)el.className='primary'
+ parent.append(el);return el
+}
+function mix(items){
+ const a=items.slice()
+ for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}
+ return a
+}
+function next(label='Continuar'){
+ if(active)return
+ active=true
+ button(label,()=>{stage++;render()},nav,true)
+}
+function audio(text){
+ function play(rate){
+ if(!window.speechSynthesis)return unavailable()
+ speechSynthesis.cancel()
+ const msg=new SpeechSynthesisUtterance(text);msg.lang='fr-FR';msg.rate=rate
+ const voice=speechSynthesis.getVoices().find(v=>/^fr/i.test(v.lang))
+ if(voice)msg.voice=voice
+ msg.onerror=e=>{if(!['canceled','interrupted'].includes(e.error)&&stage===at)unavailable()}
+ const at=stage
+ speechSynthesis.speak(msg)
+ }
+ button('▷ Ouvir',()=>play(.92));button('Ouvir devagar',()=>play(.68))
+}
+function unavailable(){$('#sound').textContent='Áudio indisponível. Use o texto em francês para continuar.'}
+function support(label,text){
+ const d=document.createElement('details'),s=document.createElement('summary')
+ s.textContent=label;d.append(s,document.createTextNode(text));box.append(d)
+ const at=stage;d.ontoggle=()=>{if(d.open)helps.add(at)}
+}
+function question(options,answer,tip){
+ let tries=0
+ for(const item of mix(options))button(item,()=>{
+ if(active)return
+ if(box.querySelector('details[open]'))helps.add(stage)
+ if(item!==answer){tries++;note.textContent=tip;return}
+ scores.push({stage,tries,help:helps.has(stage)})
+ note.textContent='Muito bem! '+answer;next()
+ })
+}
+function stop(){
+ turn++;window.speechSynthesis?.cancel()
+ if(rec?.state==='recording')rec.stop()
+ stream?.getTracks().forEach(t=>t.stop())
+ if(url)URL.revokeObjectURL(url)
+ url=stream=rec=undefined
+}
+window.addEventListener('pagehide',stop)
+function recording(){
+ const player=document.createElement('audio');player.controls=true;player.hidden=true
+ const b=button('Gravar minha voz',async()=>{
+ if(active)return
+ if(rec?.state==='recording'){rec.stop();return}
+ stop();const id=turn;b.disabled=true
+ try{
+ const input=await navigator.mediaDevices.getUserMedia({audio:true})
+ if(id!==turn){input.getTracks().forEach(t=>t.stop());return}
+ stream=input;rec=new MediaRecorder(input);const chunks=[]
+ rec.ondataavailable=e=>chunks.push(e.data)
+ rec.onstop=()=>{
+ input.getTracks().forEach(t=>t.stop())
+ if(id!==turn)return
+ b.textContent='Gravar novamente'
+ const blob=new Blob(chunks,{type:rec.mimeType})
+ if(!blob.size){note.textContent='Gravação vazia. Tente de novo.';return}
+ url=URL.createObjectURL(blob);player.src=url;player.hidden=false
+ note.textContent='Ouça sua voz e compare com Camille. Não há avaliação automática.'
+ next('Já pratiquei')
+ }
+ rec.start();b.textContent='Parar gravação'
+ setTimeout(()=>{if(id===turn&&rec?.state==='recording')rec.stop()},30000)
+ }catch{if(id===turn){stop();note.textContent='Microfone indisponível. Use a prática escrita abaixo.'}}
+ finally{b.disabled=false}
+ })
+ box.append(player)
+}
+function write(prompt,pattern,hint,done){
+ const form=document.createElement('form'),field=document.createElement('input')
+ field.placeholder=prompt;field.setAttribute('aria-label',prompt);field.lang='fr';field.maxLength=120;field.autocomplete='off'
+ form.append(field);button('Responder',()=>{},form,true);box.append(form)
+ form.onsubmit=e=>{
+ e.preventDefault()
+ if(active)return
+ const t=field.value.trim().replaceAll('’',"'")
+ if(!pattern.test(t)){note.textContent=hint;return}
+ field.disabled=true;done()
+ }
+}
+const titles=['Um encontro em Paris','Escute a conversa','Como se apresentar','Qual expressão combina?','Monte a frase','De onde vem Léa?','Agora é sua vez','Converse com Camille','Faça uma pergunta','Sua prática de hoje']
+function render(){
+ stop();active=false;box.replaceChildren();nav.replaceChildren();note.textContent=$('#sound').textContent=''
+ $('progress').value=stage+1;$('#step').textContent='ETAPA '+(stage+1)+' DE 10'
+ $('h2').textContent=titles[stage];$('h2').focus()
+ switch(stage){
+ case 0:
+ box.innerHTML='<p>Você chegou a uma mesa de intercâmbio no Café des Arts. Hoje vai dizer seu nome, contar de onde vem e perguntar o nome de outra pessoa.</p><blockquote lang="fr">Bonjour ! Je suis Camille. On commence ?</blockquote>'
+ audio('Bonjour ! Je suis Camille. On commence ?');support('Mostrar tradução','Olá! Sou Camille. Vamos começar?');next('Começar');break
+ case 1:{
+ const dialogue='Bonjour ! Je m’appelle Camille. Et vous ? — Moi, c’est Louis. Je viens de Lyon. — Enchantée, Louis !'
+ box.textContent='Escute como Louis diz o nome e a cidade de origem. '
+ audio(dialogue);support('Ler diálogo',dialogue);support('Ver tradução','Olá! Meu nome é Camille. E o seu? — Eu sou Louis. Venho de Lyon. — Prazer, Louis!');next('Explorar as expressões');break}
+ case 2:
+ box.innerHTML='<p>Use <b>Je m’appelle</b> antes do nome e <b>Je viens de</b> antes de uma cidade como Lyon. Para devolver a pergunta de modo educado, use <b>Et vous ?</b></p>'
+ for(const line of ['Je m’appelle Louis.','Je viens de Lyon.','Et vous ?']){const p=document.createElement('p');p.lang='fr';p.textContent=line;box.append(p);audio(line)}
+ next('Praticar');break
+ case 3:
+ box.innerHTML='<p>Camille já disse o nome. Como ela devolve a pergunta de forma breve e educada?</p>'
+ question(['Enchantée !','Et vous ?','Je viens de Paris.'],'Et vous ?','Escolha a expressão que significa “E você?” e trata a outra pessoa por vous.');break
+ case 4:{
+ box.innerHTML='<p>Diga “Meu nome é Nina”. Toque nas partes na ordem correta.</p><blockquote lang="fr">…</blockquote>'
+ const parts=['Je','m’appelle','Nina'],picked=[]
+ let order=mix(parts);if(order.join()===parts.join())order.reverse()
+ for(const word of order){const b=button(word,()=>{picked.push(word);b.disabled=true;$('blockquote').textContent=picked.join(' ')})}
+ button('Refazer',()=>{if(active)return;helps.add(stage);render()})
+ button('Conferir',()=>{
+ if(active)return
+ if(picked.join()!==parts.join()){helps.add(stage);note.textContent='Comece pelo sujeito Je. Use Refazer para reorganizar.';return}
+ scores.push({stage,help:helps.has(stage),tries:0});note.textContent='Je m’appelle Nina. Agora repita em voz alta.';audio('Je m’appelle Nina.');next()
+ },nav,true);break}
+ case 5:{
+ const line='Bonjour, je m’appelle Léa. Je viens de Nice et maintenant, j’habite à Paris.'
+ box.innerHTML='<p>Escute Léa. Qual é a cidade de origem dela?</p>'
+ audio(line);support('Ler a transcrição',line)
+ const div=document.createElement('hr');box.append(div)
+ question(['Paris','Nice','Lyon'],'Nice','Ouça o que vem logo depois de “je viens de”. “J’habite à” indica onde ela mora.');break}
+ case 6:
+ box.innerHTML='<p>Repita a apresentação de Nina. Depois, faça a sua com um nome real ou fictício.</p><blockquote lang="fr">Je m’appelle Nina.</blockquote>'
+ audio('Je m’appelle Nina.');recording()
+ support('Como praticar','Compare o ritmo e a ligação entre as palavras. A gravação termina em até 30 segundos.')
+ write('Ou escreva sua apresentação',/^(je m'appelle|moi,? c'est|je suis) +\p{L}/iu,'Tente “Je m’appelle” seguido de um nome.',()=>{stop();note.textContent='Estrutura reconhecida na escrita.';next()});break
+ case 7:
+ box.innerHTML='<p>Diálogo guiado · Camille quer saber de onde você vem. Use uma cidade.</p><blockquote lang="fr">Je viens de Bordeaux. Et vous, vous venez d’où ?</blockquote>'
+ audio('Je viens de Bordeaux. Et vous, vous venez d’où ?')
+ write('Responda em francês',/^je viens (de |d'|du |des )\p{L}/iu,'Experimente “Je viens de” e o nome da cidade.',()=>{note.textContent='Camille · Ah, très bien ! Uma nova pessoa chegou à mesa.';next()});break
+ case 8:
+ box.innerHTML='<p>Você vai falar com alguém que acabou de chegar. Pergunte o nome dessa pessoa usando <b>vous</b>.</p>'
+ support('Preciso de uma dica','Comment vous appelez-vous ?')
+ write('Sua pergunta',/^(bonjour[, !]+)?(comment (vous appelez[- ]vous|vous vous appelez)|vous vous appelez comment|quel est votre (pré)?nom)\s*\??$/iu,'O diálogo reconhece algumas formas. Tente “Comment vous appelez-vous ?”.',()=>{note.textContent='Paul · Je m’appelle Paul. Enchanté !';audio('Je m’appelle Paul. Enchanté !');next('Ver resumo')});break
+ case 9:
+ box.innerHTML='<p>Você praticou uma apresentação, a origem e uma pergunta educada.</p>'
+ for(const s of scores){const p=document.createElement('p');p.textContent=titles[s.stage]+' · '+(s.tries?'acerto após nova tentativa':s.help?'acerto com apoio ou reorganização':'acerto na primeira tentativa');box.append(p)}
+ support('Revisão para amanhã','Sem consultar os exemplos, apresente-se, diga de onde vem e pergunte o nome de um colega.')
+ box.append('O diálogo guiado verifica estruturas específicas. O resumo não mede pronúncia nem proficiência.')
+ button('Praticar novamente',()=>{scores.length=0;helps.clear();stage=0;render()},nav,true)
+ }
+}
+render()
+</script></html>
