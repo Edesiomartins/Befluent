@@ -59,6 +59,15 @@ export default function LearnPage() {
         </p>
       </header>
 
+      {resolved && code === "fr" && (
+        <a href="/fr-camille.html" className="panel mt-6 block p-6">
+          <span className="label">Francês A1 · Prática livre</span>
+          <h2 className="section-title mt-2">Um encontro em Paris com Camille</h2>
+          <p className="mt-2 text-text-secondary">Ouça o diálogo, apresente-se e pratique com sua voz ou por escrito. O progresso desta demonstração não é salvo.</p>
+          <span className="mt-4 inline-flex items-center gap-2 font-semibold text-primary">Entrar no café <ArrowRight size={18} /></span>
+        </a>
+      )}
+
       {pathDay && (
         <Link
           href={`/cronograma/dia/${pathDay.id}`}
